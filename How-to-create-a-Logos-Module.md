@@ -199,10 +199,7 @@ add_subdirectory(my_new_module)
 From the root of your project:
 
 ```sh
-mkdir -p build
-cd build
-cmake ..
-make
+./scripts/clean.sh && ./scripts/run_app.sh all
 ```
 
 ---
