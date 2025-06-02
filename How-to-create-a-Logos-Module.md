@@ -2,8 +2,6 @@
 
 Note: WIP and subject to change
 
-https://github.com/logos-co/logos-core-poc/issues/82
-
 ---
 
 ## 1. Create the Module Directory
