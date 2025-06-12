@@ -1,8 +1,10 @@
+
 # How to Create a New Module for Logos Core
 
 Note: WIP and subject to change
 
 ---
+
 
 ## 1. Create the Module Directory
 
@@ -14,7 +16,7 @@ mkdir my_new_module
 cd my_new_module
 ```
 
-note: The module can be in a separate repo
+Note: The module can be in a separate repo
 
 ---
 
@@ -25,6 +27,7 @@ Create a file named `my_new_module_interface.h`. This defines the API your modul
 ```cpp
 #pragma once
 
+#include <QtCore/QObject>
 #include "../../core/interface.h"
 
 class MyNewModuleInterface : public PluginInterface
@@ -32,6 +35,10 @@ class MyNewModuleInterface : public PluginInterface
 public:
     virtual ~MyNewModuleInterface() {}
     Q_INVOKABLE virtual bool foo(const QString &bar) = 0;
+
+signals:
+    // Required for event communication
+    void eventResponse(const QString& eventName, const QVariantList& data);
 };
 
 #define MyNewModuleInterface_iid "org.logos.MyNewModuleInterface"
@@ -40,8 +47,9 @@ Q_DECLARE_INTERFACE(MyNewModuleInterface, MyNewModuleInterface_iid)
 
 - Change `foo` and `bar` to your desired method and parameter names.
 - Update the IID string to match your module.
+- Include the `eventResponse` signal for event-based communication.
 
-note: An `#include "interface.h"` is needed for the module, to have an interface the core understands. One can just include this directly in the project. Here it's relative since it's in the same repo and we want take advantage of any changes to the core without having to copy interface files.
+Note: An `#include "interface.h"` is needed for the module to have an interface the core understands. One can just include this directly in the project. Here it's relative since it's in the same repo and we want to take advantage of any changes to the core without having to copy interface files.
 
 ---
 
@@ -54,6 +62,7 @@ Create `my_new_module_plugin.h`:
 
 #include <QtCore/QObject>
 #include "my_new_module_interface.h"
+#include "../../SDK/cpp/logos_api.h"
 
 class MyNewModulePlugin : public QObject, public MyNewModuleInterface
 {
@@ -68,8 +77,17 @@ public:
     Q_INVOKABLE bool foo(const QString &bar) override;
     QString name() const override { return "my_new_module"; }
     QString version() const override { return "1.0.0"; }
+
+signals:
+    // Required for event communication
+    void eventResponse(const QString& eventName, const QVariantList& data);
+
+private:
+    LogosAPI* logosAPI;
 };
 ```
+
+Note: The plugin now includes the LogosAPI header and has a private LogosAPI pointer for interacting with the Logos Core system.
 
 ---
 
@@ -81,21 +99,51 @@ Create `my_new_module_plugin.cpp`:
 #include "my_new_module_plugin.h"
 #include <QDebug>
 #include <QCoreApplication>
-#include "../../core/plugin_registry.h"
+#include <QVariantList>
+#include <QDateTime>
 
-MyNewModulePlugin::MyNewModulePlugin()
+MyNewModulePlugin::MyNewModulePlugin() : logosAPI(nullptr)
 {
-    qDebug() << "hello world";
+    qDebug() << "MyNewModulePlugin: Initializing...";
+    
+    // Initialize the Logos API
+    logosAPI = new LogosAPI("core_registry", this);
+    
+    qDebug() << "MyNewModulePlugin: Initialized successfully";
 }
 
-MyNewModulePlugin::~MyNewModulePlugin() {}
+MyNewModulePlugin::~MyNewModulePlugin() 
+{
+    // Clean up resources
+    if (logosAPI) {
+        delete logosAPI;
+        logosAPI = nullptr;
+    }
+}
 
 bool MyNewModulePlugin::foo(const QString &bar)
 {
-    qDebug() << "foo called with:" << bar;
+    qDebug() << "MyNewModulePlugin::foo called with:" << bar;
+    
+    // Create event data with the bar parameter
+    QVariantList eventData;
+    eventData << bar; // Add the bar parameter to the event data
+    eventData << QDateTime::currentDateTime().toString(Qt::ISODate); // Add timestamp
+    
+    // Trigger the event using LogosAPI
+    if (logosAPI) {
+        qDebug() << "MyNewModulePlugin: Triggering event 'fooTriggered' with data:" << eventData;
+        logosAPI->onEventResponse(this, "fooTriggered", eventData);
+        qDebug() << "MyNewModulePlugin: Event 'fooTriggered' triggered with data:" << eventData;
+    } else {
+        qWarning() << "MyNewModulePlugin: LogosAPI not available, cannot trigger event";
+    }
+    
     return true;
 }
 ```
+
+Note: The implementation now uses LogosAPI to interact with the Logos Core system and emit events.
 
 ---
 
@@ -113,13 +161,6 @@ Create `metadata.json`:
   "category": "custom",
   "main": "my_new_module_plugin",
   "dependencies": [],
-  "build": {
-    "type": "cmake",
-    "files": [
-      "my_new_module_plugin.cpp",
-      "my_new_module_plugin.h"
-    ]
-  },
   "capabilities": [
     "custom_capability"
   ]
@@ -135,12 +176,17 @@ Create `CMakeLists.txt`:
 ```cmake
 set(CMAKE_AUTOMOC ON)
 
+# Find Qt RemoteObjects (needed for LogosAPI)
+find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Core RemoteObjects)
+
 # Plugin sources
 set(PLUGIN_SOURCES
     my_new_module_plugin.cpp
     my_new_module_plugin.h
     my_new_module_interface.h
     ${CMAKE_SOURCE_DIR}/../core/interface.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../SDK/cpp/logos_api.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../SDK/cpp/logos_api.h
 )
 
 # Create the plugin library
@@ -151,12 +197,16 @@ set_target_properties(my_new_module_plugin PROPERTIES
     PREFIX "")
 
 # Link Qt libraries
-target_link_libraries(my_new_module_plugin PRIVATE Qt${QT_VERSION_MAJOR}::Core)
+target_link_libraries(my_new_module_plugin PRIVATE 
+    Qt${QT_VERSION_MAJOR}::Core 
+    Qt${QT_VERSION_MAJOR}::RemoteObjects
+)
 
 # Include directories
 target_include_directories(my_new_module_plugin PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_SOURCE_DIR}/../core
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../SDK/cpp
 )
 
 # Set common properties for both platforms
@@ -181,6 +231,8 @@ else()
         INSTALL_RPATH_USE_LINK_PATH FALSE)
 endif()
 ```
+
+Note: The CMake file now includes Qt RemoteObjects as a dependency and includes the LogosAPI source files.
 
 ---
 
@@ -208,14 +260,40 @@ From the root of your project:
 
 - Start the Logos Core app.
 - Your module should be detected and loaded.
-- Check the logs for `"hello world"` and `"foo called with:"` messages when you invoke the API.
+- Check the logs for `"MyNewModulePlugin: Initializing..."` and `"MyNewModulePlugin: Initialized successfully"` messages.
+- When your module's API is called, you should see `"MyNewModulePlugin::foo called with:"` and event triggering messages.
 
 ---
 
-## 10. Customize
+## 10. Using the LogosAPI
+
+The LogosAPI provides several useful methods for interacting with the Logos Core system:
+
+- `requestObject(objectName)`: Get a remote object by name
+- `callRemoteMethod(objectName, methodName, args)`: Call a method on a remote object
+- `onEvent(originObject, destinationObject, eventName, callback)`: Register an event listener
+- `onEventResponse(replica, eventName, data)`: Trigger an event
+
+Example of calling a method on another module:
+
+```cpp
+// Get a result from another module
+QVariant result = logosAPI->callRemoteMethod("other_module", "someMethod", QVariantList() << "param1" << "param2");
+
+// Listen for events from another module
+logosAPI->onEvent(otherModuleObject, this, "someEvent", [this](const QString& eventName, const QVariantList& data) {
+    qDebug() << "Received event:" << eventName << "with data:" << data;
+    // Handle the event
+});
+```
+
+---
+
+## 11. Customize
 
 - Add more methods to your interface and implementation as needed.
-- Update metadata and capabilities to reflect your module’s features.
+- Update metadata and capabilities to reflect your module's features.
+- Use LogosAPI to interact with other modules in the Logos Core system.
 
 ---
 
